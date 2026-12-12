@@ -1,8 +1,9 @@
-# BUILD_FROM is passed in by the Home Assistant Supervisor from build.yaml
-# (per architecture), so the Go version is set in one place. The default only
-# applies to a plain `docker build` outside Home Assistant.
-ARG BUILD_FROM=golang:1.26-alpine
-FROM ${BUILD_FROM} AS build
+# The Go version is pinned here, not via build.yaml/BUILD_FROM: the
+# Supervisor has deprecated build.yaml, rejects plain image names like
+# "golang:1.26-alpine" in it, and then passes the Home Assistant base image
+# (no Go) as BUILD_FROM. The Supervisor builds with --platform for the target
+# architecture, so this multi-arch image resolves per architecture.
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
