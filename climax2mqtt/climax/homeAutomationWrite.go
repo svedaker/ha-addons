@@ -36,6 +36,11 @@ const (
 	HighThreshold = ">="
 )
 
+// ErrThresholdRejected marks a threshold change that was refused before
+// anything was sent to the panel (invalid value, unsafe rule set). Retrying
+// would give the same answer, so callers report it instead.
+var ErrThresholdRejected = errors.New("threshold change rejected")
+
 // haWriteMu serializes rule writes: two writes interleaving their
 // read-modify-write would make the second one undo the first.
 var haWriteMu sync.Mutex
@@ -63,11 +68,11 @@ func parseHaForm(body []byte) (haForm, error) {
 			key := fmt.Sprintf("%s%d", prefix, i)
 			raw, present := result.Forms.HaForm[key]
 			if !present {
-				return nil, fmt.Errorf("haGet: field %s missing, refusing to write an incomplete rule set", key)
+				return nil, fmt.Errorf("%w: haGet field %s missing, refusing to write an incomplete rule set", ErrThresholdRejected, key)
 			}
 			value, isString := raw.(string)
 			if !isString {
-				return nil, fmt.Errorf("haGet: field %s is %T, not a string", key, raw)
+				return nil, fmt.Errorf("%w: haGet field %s is %T, not a string", ErrThresholdRejected, key, raw)
 			}
 			form[key] = value
 		}
@@ -102,7 +107,7 @@ func findBandRules(form haForm, area, zone, group int) (lowIndex, highIndex int,
 	}
 	for _, operator := range []string{LowThreshold, HighThreshold} {
 		if count := len(matches[operator]); count != 1 {
-			return 0, 0, HaRule{}, HaRule{}, fmt.Errorf("expected exactly one %s rule for area %d zone %d group %d, found %d", operator, area, zone, group, count)
+			return 0, 0, HaRule{}, HaRule{}, fmt.Errorf("%w: expected exactly one %s rule for area %d zone %d group %d, found %d", ErrThresholdRejected, operator, area, zone, group, count)
 		}
 	}
 	low, high = matches[LowThreshold][0], matches[HighThreshold][0]
@@ -114,10 +119,10 @@ func findBandRules(form haForm, area, zone, group int) (lowIndex, highIndex int,
 // area/zone/group, keeping every other rule on the panel unchanged.
 func (cfg *ClimaxConfig) SetThermostatThreshold(area, zone, group int, operator string, celsius float64) error {
 	if operator != LowThreshold && operator != HighThreshold {
-		return fmt.Errorf("unknown threshold operator %q", operator)
+		return fmt.Errorf("%w: unknown threshold operator %q", ErrThresholdRejected, operator)
 	}
 	if math.IsNaN(celsius) || celsius < ThermostatMinTemp || celsius > ThermostatMaxTemp {
-		return fmt.Errorf("temperature %.2f °C is outside %.0f..%.0f °C", celsius, ThermostatMinTemp, ThermostatMaxTemp)
+		return fmt.Errorf("%w: temperature %.2f °C is outside %.0f..%.0f °C", ErrThresholdRejected, celsius, ThermostatMinTemp, ThermostatMaxTemp)
 	}
 
 	haWriteMu.Lock()
@@ -147,7 +152,7 @@ func (cfg *ClimaxConfig) SetThermostatThreshold(area, zone, group int, operator 
 		index = highIndex
 	}
 	if newLow >= newHigh {
-		return fmt.Errorf("low threshold %.2f °C must be below high threshold %.2f °C", newLow, newHigh)
+		return fmt.Errorf("%w: low threshold %.2f °C must be below high threshold %.2f °C", ErrThresholdRejected, newLow, newHigh)
 	}
 
 	ruleKey := fmt.Sprintf("rule%d", index)

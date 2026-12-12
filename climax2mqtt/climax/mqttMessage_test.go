@@ -138,3 +138,23 @@ func TestThermostatDiscovery_HasCommandTopics(t *testing.T) {
 		t.Errorf("unexpected high command topic %v", got)
 	}
 }
+
+func TestDiscoveryNamesDoNotRepeatDeviceName(t *testing.T) {
+	sensor := TemperatureSensor{Device: Device{Id: "ZB:7b1c01", Name: "Vardagsrum"}}
+	meter := PowerSwitchMeter{Device: Device{Id: "ZB:b02a01", Name: "Element 5"}}
+	cases := map[string]MqttMessage{
+		"Temperature":  sensor.MqttDiscoveryMessageTemperature(),
+		"Power":        meter.MqttDiscoveryMessagePower(),
+		"Power Switch": meter.MqttDiscoveryMessageSwitch(),
+		"Energy Usage": meter.MqttDiscoveryMessageEnergy(),
+	}
+	for want, msg := range cases {
+		var config map[string]interface{}
+		if err := json.Unmarshal(msg.Message, &config); err != nil {
+			t.Fatal(err)
+		}
+		if config["name"] != want {
+			t.Errorf("%s: entity name %v should not include the device name (HA adds it)", msg.Topic, config["name"])
+		}
+	}
+}

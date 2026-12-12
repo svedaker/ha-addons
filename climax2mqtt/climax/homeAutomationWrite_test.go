@@ -2,6 +2,7 @@ package climax
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -210,5 +211,26 @@ func TestParseThermostatId(t *testing.T) {
 		if _, _, _, err := ParseThermostatId(bad); err == nil {
 			t.Errorf("expected %q to be rejected", bad)
 		}
+	}
+}
+
+func TestSetThermostatThreshold_RefusalsAreMarkedPermanent(t *testing.T) {
+	_, server := newFakeHaPanel(t)
+	cfg := ClimaxConfig{BaseUrl: server.URL}
+	err := cfg.SetThermostatThreshold(1, 1, 2, LowThreshold, -4)
+	if !errors.Is(err, ErrThresholdRejected) {
+		t.Errorf("expected ErrThresholdRejected, got %v", err)
+	}
+}
+
+func TestSetThermostatThreshold_PanelDownIsNotMarkedPermanent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	cfg := ClimaxConfig{BaseUrl: server.URL}
+	err := cfg.SetThermostatThreshold(1, 1, 2, LowThreshold, -6)
+	if err == nil || errors.Is(err, ErrThresholdRejected) {
+		t.Errorf("an unreachable panel is temporary and should be retried, got %v", err)
 	}
 }

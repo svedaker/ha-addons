@@ -296,10 +296,9 @@ func NewThermostats(rules []HaRule, devices []DeviceInterface) []Thermostat {
 			log.Printf("NewThermostats: no temperature sensor found for area %d zone %d, skipping\n", band.Area, band.Zone)
 			continue
 		}
+		// An out-of-order sensor is logged once by ConditionTracker, not here
+		// on every poll.
 		hasCurrentTemp := sensor.IsOperational()
-		if !hasCurrentTemp {
-			log.Printf("NewThermostats: temperature sensor for area %d zone %d is out of order (cond_ok=%d), publishing without a current reading\n", band.Area, band.Zone, sensor.Cond)
-		}
 		thermostats = append(thermostats, Thermostat{
 			Band:           band,
 			Name:           sensor.Name,

@@ -4,6 +4,7 @@ import (
 	"climax/climax"
 	"climax/mqttService"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -57,6 +58,7 @@ func server(config *Config) {
 
 	mqttClient := mqttService.Connect(config.Mqtt)
 	repo := climax.NewMemoryDeviceRepository()
+	conditions := climax.NewConditionTracker()
 
 	messageHandler := func(client mqtt.Client, msg mqtt.Message) {
 		handleMessage(config, client, msg)
@@ -75,7 +77,10 @@ func server(config *Config) {
 		// message routing while it runs. Writes are serialized inside
 		// SetThermostatThreshold.
 		go func() {
-			if err := handleThermostatCommand(&config.Climax, topic, payload); err != nil {
+			err := withRetry(writeAttempts, writeRetryDelay, func() error {
+				return handleThermostatCommand(&config.Climax, topic, payload)
+			})
+			if err != nil {
 				log.Printf("Thermostat command %s=%s failed: %v\n", topic, payload, err)
 			}
 		}()
@@ -93,7 +98,7 @@ func server(config *Config) {
 		select {
 		case <-ticker.C:
 			mqttService.PublishHeartbeat(mqttClient, heartbeatExpireSec)
-			if err := pollOnce(config, &repo, mqttClient); err != nil {
+			if err := pollOnce(config, &repo, conditions, mqttClient); err != nil {
 				log.Printf("Error fetching devices: %v", err)
 				logMemoryUsage("after poll error")
 				continue
@@ -111,7 +116,7 @@ func server(config *Config) {
 // panel and publishes discovery/state for anything new or changed. Only a
 // failed device fetch is returned as an error; a failed rules fetch is logged
 // and leaves the thermostats as they were until the next poll.
-func pollOnce(config *Config, repo *climax.DeviceRepository, mqttClient mqtt.Client) error {
+func pollOnce(config *Config, repo *climax.DeviceRepository, conditions *climax.ConditionTracker, mqttClient mqtt.Client) error {
 	devices, err := config.Climax.GetDevices()
 	if err != nil {
 		return err
@@ -122,6 +127,9 @@ func pollOnce(config *Config, repo *climax.DeviceRepository, mqttClient mqtt.Cli
 	mqttService.PublishLastPanelResponse(mqttClient, time.Now())
 
 	for _, device := range devices {
+		if change := conditions.Observe(device); change != "" {
+			log.Println(change)
+		}
 		publishIfNewOrChanged(device, repo, mqttClient)
 	}
 
@@ -192,9 +200,16 @@ func handleMessage(config *Config, client mqtt.Client, msg mqtt.Message) {
 		return
 	}
 
-	if err := config.Climax.SetDeviceSwitch(formattedDeviceID, switchState); err != nil {
-		log.Printf("Error setting device switch on %s to %s: %s\n", formattedDeviceID, payload, err)
-	}
+	// Switching on/off is safe to repeat, so a lost answer is retried. Run
+	// in the background so retries don't block paho's message routing.
+	go func() {
+		err := withRetry(writeAttempts, writeRetryDelay, func() error {
+			return config.Climax.SetDeviceSwitch(formattedDeviceID, switchState)
+		})
+		if err != nil {
+			log.Printf("Error setting device switch on %s to %s: %s\n", formattedDeviceID, payload, err)
+		}
+	}()
 }
 
 func insertColonAfterZB(deviceId string) string {
@@ -254,11 +269,11 @@ type thresholdSetter interface {
 func handleThermostatCommand(setter thresholdSetter, topic string, payload string) error {
 	parts := strings.Split(topic, "/")
 	if len(parts) != 5 || parts[0] != "climax2mqtt" || parts[1] != "climate" || parts[4] != "set" {
-		return fmt.Errorf("unexpected thermostat command topic %q", topic)
+		return fmt.Errorf("%w: unexpected thermostat command topic %q", errBadCommand, topic)
 	}
 	area, zone, group, err := climax.ParseThermostatId(parts[2])
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errBadCommand, err)
 	}
 
 	var operator string
@@ -268,14 +283,49 @@ func handleThermostatCommand(setter thresholdSetter, topic string, payload strin
 	case climax.ThermostatHighCommand:
 		operator = climax.HighThreshold
 	default:
-		return fmt.Errorf("unknown thermostat command %q", parts[3])
+		return fmt.Errorf("%w: unknown thermostat command %q", errBadCommand, parts[3])
 	}
 
 	celsius, err := strconv.ParseFloat(strings.TrimSpace(payload), 64)
 	if err != nil {
-		return fmt.Errorf("payload %q is not a temperature", payload)
+		return fmt.Errorf("%w: payload %q is not a temperature", errBadCommand, payload)
 	}
 
 	log.Printf("Thermostat %s: setting %s threshold to %.2f °C\n", parts[2], operator, celsius)
 	return setter.SetThermostatThreshold(area, zone, group, operator, celsius)
+}
+
+// Writes to the panel (thermostat thresholds, switches) are retried when the
+// failure may be temporary: a timeout or a lost answer. Both writes set an
+// absolute value, and a threshold write re-reads the panel first, so a
+// retry after a write that did land changes nothing.
+const (
+	writeAttempts   = 3
+	writeRetryDelay = 5 * time.Second
+)
+
+// errBadCommand marks an MQTT command that can never succeed (bad topic or
+// payload); like climax.ErrThresholdRejected it is reported, not retried.
+var errBadCommand = errors.New("bad command")
+
+func isPermanent(err error) bool {
+	return errors.Is(err, errBadCommand) || errors.Is(err, climax.ErrThresholdRejected)
+}
+
+// withRetry runs op up to attempts times, waiting delay, 2*delay, ... between
+// tries, and stops early on success or a permanent error.
+func withRetry(attempts int, delay time.Duration, op func() error) error {
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err = op()
+		if err == nil || isPermanent(err) {
+			return err
+		}
+		if attempt < attempts {
+			wait := delay * time.Duration(attempt)
+			log.Printf("Attempt %d/%d failed: %v; retrying in %s\n", attempt, attempts, err, wait)
+			time.Sleep(wait)
+		}
+	}
+	return fmt.Errorf("gave up after %d attempts: %w", attempts, err)
 }

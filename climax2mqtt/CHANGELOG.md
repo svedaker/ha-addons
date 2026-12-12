@@ -1,4 +1,9 @@
 
+- 0.3.1 Quieter log, shorter names, retries
+  - Change: a device going out of order or coming back is logged once, with its last value and when that value last changed, instead of every 10 s
+  - Fix: entity names no longer repeat the device name ("Kök 3 Power Switch", not "Kök 3 Kök 3 Power Switch")
+  - New: thermostat and switch writes are retried up to 3 times (5 s, 10 s apart) on timeouts and lost answers; invalid values are reported, not retried
+
 - 0.3.0 Change thermostat thresholds from Home Assistant
   - New: setting the low/high temperature on a thermostat in HA rewrites that Home Automation rule on the panel (/action/haPost)
   - Safety: only the edited rule changes; the write is refused if the rule set is incomplete, the band is not exactly one low + one high rule, low would not be below high, or the value is outside -30..40 °C; the result is read back and verified

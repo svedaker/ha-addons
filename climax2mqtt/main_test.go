@@ -3,6 +3,8 @@ package main
 import (
 	"climax/climax"
 	"climax/mqttService"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -86,7 +88,7 @@ func TestPollOnce_PanelAnswers_PublishesLastPanelResponse(t *testing.T) {
 	client := newRecordingClient()
 
 	before := time.Now().Add(-time.Second)
-	if err := pollOnce(config, &repo, client); err != nil {
+	if err := pollOnce(config, &repo, climax.NewConditionTracker(), client); err != nil {
 		t.Fatalf("expected poll to succeed, got %v", err)
 	}
 
@@ -118,7 +120,7 @@ func TestPollOnce_PanelDown_DoesNotPublishLastPanelResponse(t *testing.T) {
 	repo := climax.NewMemoryDeviceRepository()
 	client := newRecordingClient()
 
-	if err := pollOnce(config, &repo, client); err == nil {
+	if err := pollOnce(config, &repo, climax.NewConditionTracker(), client); err == nil {
 		t.Fatal("expected an error when the panel does not answer")
 	}
 	if got := client.messages(mqttService.LastPanelResponseTopic); len(got) != 0 {
@@ -144,7 +146,7 @@ func TestPollOnce_RulesFetchFails_StillCountsAsPanelResponse(t *testing.T) {
 	repo := climax.NewMemoryDeviceRepository()
 	client := newRecordingClient()
 
-	if err := pollOnce(config, &repo, client); err != nil {
+	if err := pollOnce(config, &repo, climax.NewConditionTracker(), client); err != nil {
 		t.Fatalf("a failed rules fetch should not fail the poll, got %v", err)
 	}
 	if len(client.messages(mqttService.LastPanelResponseTopic)) != 1 {
@@ -163,7 +165,7 @@ func TestPollOnce_StateIsSentOnThePollAfterDiscovery(t *testing.T) {
 	const thermostatConfig = "homeassistant/climate/ha_thermostat_a1z1g2/config"
 	const thermostatState = "climax2mqtt/sensors/ha_thermostat_a1z1g2/state"
 
-	if err := pollOnce(config, &repo, client); err != nil {
+	if err := pollOnce(config, &repo, climax.NewConditionTracker(), client); err != nil {
 		t.Fatal(err)
 	}
 	for _, topic := range []string{sensorConfig, thermostatConfig} {
@@ -177,7 +179,7 @@ func TestPollOnce_StateIsSentOnThePollAfterDiscovery(t *testing.T) {
 		}
 	}
 
-	if err := pollOnce(config, &repo, client); err != nil {
+	if err := pollOnce(config, &repo, climax.NewConditionTracker(), client); err != nil {
 		t.Fatal(err)
 	}
 	for _, topic := range []string{sensorConfig, thermostatConfig} {
@@ -192,7 +194,7 @@ func TestPollOnce_StateIsSentOnThePollAfterDiscovery(t *testing.T) {
 	}
 
 	// Nothing changed on the panel, so a third poll sends no new state.
-	if err := pollOnce(config, &repo, client); err != nil {
+	if err := pollOnce(config, &repo, climax.NewConditionTracker(), client); err != nil {
 		t.Fatal(err)
 	}
 	if got := client.messages(thermostatState); len(got) != 1 {
@@ -254,5 +256,45 @@ func TestHandleThermostatCommand_RejectsBadInput(t *testing.T) {
 		if len(setter.calls) != 0 {
 			t.Errorf("%s=%q must not reach the panel", topic, payload)
 		}
+	}
+}
+
+func TestWithRetry(t *testing.T) {
+	transient := errors.New("timeout")
+
+	calls := 0
+	err := withRetry(3, 0, func() error {
+		calls++
+		if calls < 3 {
+			return transient
+		}
+		return nil
+	})
+	if err != nil || calls != 3 {
+		t.Errorf("expected success on the third try, got err=%v after %d calls", err, calls)
+	}
+
+	calls = 0
+	err = withRetry(3, 0, func() error { calls++; return transient })
+	if !errors.Is(err, transient) || calls != 3 {
+		t.Errorf("expected to give up after 3 tries with the last error, got err=%v after %d calls", err, calls)
+	}
+
+	for _, permanent := range []error{
+		fmt.Errorf("%w: low above high", climax.ErrThresholdRejected),
+		fmt.Errorf("%w: bad payload", errBadCommand),
+	} {
+		calls = 0
+		err = withRetry(3, 0, func() error { calls++; return permanent })
+		if err != permanent || calls != 1 {
+			t.Errorf("a permanent error must not be retried, got err=%v after %d calls", err, calls)
+		}
+	}
+}
+
+func TestHandleThermostatCommand_BadInputIsPermanent(t *testing.T) {
+	err := handleThermostatCommand(&fakeSetter{}, "climax2mqtt/climate/ha_thermostat_a1z1g2/target_low/set", "warm")
+	if !isPermanent(err) {
+		t.Errorf("a bad payload should never be retried, got %v", err)
 	}
 }

@@ -19,7 +19,7 @@ func (ts TemperatureSensor) MqttDiscoveryMessageTemperature() MqttMessage {
 	payload := map[string]interface{}{
 		"unique_id":           fmt.Sprintf("%s_temperature", id),
 		"state_topic":         fmt.Sprintf("climax2mqtt/sensors/%s/state", id),
-		"name":                fmt.Sprintf("%s Temperature", ts.Name),
+		"name":                "Temperature", // HA prefixes the device name: "Kök Temperature"
 		"device_class":        "temperature",
 		"state_class":         "measurement",
 		"unit_of_measurement": "°C",
@@ -45,7 +45,7 @@ func (psm PowerSwitchMeter) MqttDiscoveryMessagePower() MqttMessage {
 	payload := map[string]interface{}{
 		"unique_id":           fmt.Sprintf("%s_power", id),
 		"state_topic":         fmt.Sprintf("climax2mqtt/sensors/%s/state", id),
-		"name":                fmt.Sprintf("%s Power", psm.Name),
+		"name":                "Power",
 		"device_class":        "power",
 		"state_class":         "measurement",
 		"unit_of_measurement": "W",
@@ -72,7 +72,7 @@ func (psm PowerSwitchMeter) MqttDiscoveryMessageSwitch() MqttMessage {
 		"unique_id":      fmt.Sprintf("%s_power_switch", id),
 		"command_topic":  fmt.Sprintf("climax2mqtt/switches/%s/set", id),
 		"state_topic":    fmt.Sprintf("climax2mqtt/sensors/%s/state", id),
-		"name":           fmt.Sprintf("%s Power Switch", psm.Name),
+		"name":           "Power Switch",
 		"payload_on":     "ON",
 		"payload_off":    "OFF",
 		"state_on":       "ON",
@@ -100,7 +100,7 @@ func (psm PowerSwitchMeter) MqttDiscoveryMessageEnergy() MqttMessage {
 	payload := map[string]interface{}{
 		"unique_id":           fmt.Sprintf("%s_energy", id),
 		"state_topic":         fmt.Sprintf("climax2mqtt/sensors/%s/state", id),
-		"name":                fmt.Sprintf("%s Energy Usage", psm.Name),
+		"name":                "Energy Usage",
 		"device_class":        "energy",
 		"state_class":         "total_increasing",
 		"unit_of_measurement": "kWh",
