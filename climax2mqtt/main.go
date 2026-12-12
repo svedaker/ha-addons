@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -62,6 +63,23 @@ func server(config *Config) {
 	}
 
 	mqttService.Subscribe(mqttClient, "climax2mqtt/switches/#", messageHandler)
+	mqttService.Subscribe(mqttClient, climax.ThermostatCommandSubscription, func(client mqtt.Client, msg mqtt.Message) {
+		// A retained command would be replayed on every reconnect and
+		// rewrite the panel each time; HA never retains these.
+		if msg.Retained() {
+			log.Printf("Ignoring retained thermostat command on %s\n", msg.Topic())
+			return
+		}
+		topic, payload := msg.Topic(), string(msg.Payload())
+		// The write takes a few panel round trips; don't block paho's
+		// message routing while it runs. Writes are serialized inside
+		// SetThermostatThreshold.
+		go func() {
+			if err := handleThermostatCommand(&config.Climax, topic, payload); err != nil {
+				log.Printf("Thermostat command %s=%s failed: %v\n", topic, payload, err)
+			}
+		}()
+	})
 	mqttService.PublishHeartbeat(mqttClient, heartbeatExpireSec)
 
 	// Periodically fetch devices and publish updates
@@ -222,4 +240,42 @@ func publishIfNoError(mqttMessage climax.MqttMessage, device climax.DeviceInterf
 	}
 	log.Printf("Publis to topic %s with message %s", mqttMessage.Topic, string(mqttMessage.Message))
 	mqttService.Publish(mqttClient, mqttMessage.Topic, mqttMessage.Message, mqttMessage.Retain)
+}
+
+// thresholdSetter is the part of climax.ClimaxConfig a thermostat command
+// needs; an interface so the command parsing can be tested without a panel.
+type thresholdSetter interface {
+	SetThermostatThreshold(area, zone, group int, operator string, celsius float64) error
+}
+
+// handleThermostatCommand applies a HA climate command such as
+// "climax2mqtt/climate/ha_thermostat_a1z1g2/target_low/set" = "-6.0" to the
+// panel. The new value reaches HA through the normal poll afterwards.
+func handleThermostatCommand(setter thresholdSetter, topic string, payload string) error {
+	parts := strings.Split(topic, "/")
+	if len(parts) != 5 || parts[0] != "climax2mqtt" || parts[1] != "climate" || parts[4] != "set" {
+		return fmt.Errorf("unexpected thermostat command topic %q", topic)
+	}
+	area, zone, group, err := climax.ParseThermostatId(parts[2])
+	if err != nil {
+		return err
+	}
+
+	var operator string
+	switch parts[3] {
+	case climax.ThermostatLowCommand:
+		operator = climax.LowThreshold
+	case climax.ThermostatHighCommand:
+		operator = climax.HighThreshold
+	default:
+		return fmt.Errorf("unknown thermostat command %q", parts[3])
+	}
+
+	celsius, err := strconv.ParseFloat(strings.TrimSpace(payload), 64)
+	if err != nil {
+		return fmt.Errorf("payload %q is not a temperature", payload)
+	}
+
+	log.Printf("Thermostat %s: setting %s threshold to %.2f °C\n", parts[2], operator, celsius)
+	return setter.SetThermostatThreshold(area, zone, group, operator, celsius)
 }

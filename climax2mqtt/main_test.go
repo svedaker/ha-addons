@@ -199,3 +199,60 @@ func TestPollOnce_StateIsSentOnThePollAfterDiscovery(t *testing.T) {
 		t.Errorf("third poll: unchanged thermostat should not be republished, got %d messages", len(got))
 	}
 }
+
+type recordedThreshold struct {
+	area, zone, group int
+	operator          string
+	celsius           float64
+}
+
+type fakeSetter struct{ calls []recordedThreshold }
+
+func (f *fakeSetter) SetThermostatThreshold(area, zone, group int, operator string, celsius float64) error {
+	f.calls = append(f.calls, recordedThreshold{area, zone, group, operator, celsius})
+	return nil
+}
+
+func TestHandleThermostatCommand(t *testing.T) {
+	setter := &fakeSetter{}
+	low := climax.ThermostatCommandTopic("ha_thermostat_a1z1g2", climax.ThermostatLowCommand)
+	high := climax.ThermostatCommandTopic("ha_thermostat_a1z6g1", climax.ThermostatHighCommand)
+
+	if err := handleThermostatCommand(setter, low, "-6.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := handleThermostatCommand(setter, high, " 22.5\n"); err != nil {
+		t.Fatal(err)
+	}
+	want := []recordedThreshold{
+		{1, 1, 2, climax.LowThreshold, -6},
+		{1, 6, 1, climax.HighThreshold, 22.5},
+	}
+	if len(setter.calls) != len(want) {
+		t.Fatalf("expected %d calls, got %v", len(want), setter.calls)
+	}
+	for i := range want {
+		if setter.calls[i] != want[i] {
+			t.Errorf("call %d: got %+v, want %+v", i, setter.calls[i], want[i])
+		}
+	}
+}
+
+func TestHandleThermostatCommand_RejectsBadInput(t *testing.T) {
+	cases := map[string]string{
+		"climax2mqtt/climate/ha_thermostat_a1z1g2/target_low/set":  "warm",
+		"climax2mqtt/climate/ha_thermostat_a1z1g2/mode/set":        "heat",
+		"climax2mqtt/climate/ZB445001/target_low/set":              "-6",
+		"climax2mqtt/climate/ha_thermostat_a1z1g2/target_low":      "-6",
+		"climax2mqtt/switches/ha_thermostat_a1z1g2/target_low/set": "-6",
+	}
+	for topic, payload := range cases {
+		setter := &fakeSetter{}
+		if err := handleThermostatCommand(setter, topic, payload); err == nil {
+			t.Errorf("expected %s=%q to be rejected", topic, payload)
+		}
+		if len(setter.calls) != 0 {
+			t.Errorf("%s=%q must not reach the panel", topic, payload)
+		}
+	}
+}

@@ -124,3 +124,17 @@ func TestThermostat_IsHeatOnly(t *testing.T) {
 		t.Errorf("expected mode heat, got %v", state["mode"])
 	}
 }
+
+func TestThermostatDiscovery_HasCommandTopics(t *testing.T) {
+	thermostat := Thermostat{Band: ThermostatBand{Area: 1, Zone: 1, Group: 2, Low: -6, High: -4}, Name: "Vardagsrum"}
+	var discovery map[string]interface{}
+	if err := json.Unmarshal(thermostat.MqttDiscoveryMessageClimate().Message, &discovery); err != nil {
+		t.Fatal(err)
+	}
+	if got := discovery["temperature_low_command_topic"]; got != "climax2mqtt/climate/ha_thermostat_a1z1g2/target_low/set" {
+		t.Errorf("unexpected low command topic %v", got)
+	}
+	if got := discovery["temperature_high_command_topic"]; got != "climax2mqtt/climate/ha_thermostat_a1z1g2/target_high/set" {
+		t.Errorf("unexpected high command topic %v", got)
+	}
+}

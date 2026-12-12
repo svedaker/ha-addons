@@ -1,4 +1,8 @@
 
+- 0.3.0 Change thermostat thresholds from Home Assistant
+  - New: setting the low/high temperature on a thermostat in HA rewrites that Home Automation rule on the panel (/action/haPost)
+  - Safety: only the edited rule changes; the write is refused if the rule set is incomplete, the band is not exactly one low + one high rule, low would not be below high, or the value is outside -30..40 °C; the result is read back and verified
+
 - 0.2.2 Thermostats use mode "heat" instead of "heat_cool": the panel rules only switch heating on and off
 
 - 0.2.1 Fix entities staying unknown after discovery

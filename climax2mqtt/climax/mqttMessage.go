@@ -174,11 +174,15 @@ func (t Thermostat) MqttDiscoveryMessageClimate() MqttMessage {
 		"temperature_low_state_template":  "{{ value_json.target_temperature_low }}",
 		"temperature_high_state_topic":    stateTopic,
 		"temperature_high_state_template": "{{ value_json.target_temperature_high }}",
-		"precision":                       0.1,
-		"temp_step":                       0.5,
+		// Changing a threshold in HA rewrites that rule on the panel; see
+		// ClimaxConfig.SetThermostatThreshold.
+		"temperature_low_command_topic":  ThermostatCommandTopic(id, ThermostatLowCommand),
+		"temperature_high_command_topic": ThermostatCommandTopic(id, ThermostatHighCommand),
+		"precision":                      0.1,
+		"temp_step":                      0.5,
 		// HA defaults to 7-35 °C, which would clamp outdoor bands like -7/-4 °C.
-		"min_temp": -30,
-		"max_temp": 40,
+		"min_temp": ThermostatMinTemp,
+		"max_temp": ThermostatMaxTemp,
 		"device": map[string]interface{}{
 			"identifiers":  []string{id},
 			"name":         t.Name,
@@ -249,4 +253,17 @@ func (psm PowerSwitchMeter) MqttUpdateValueMessage() MqttMessage {
 	}
 
 	return MqttMessage{topic, jsonData, false, nil}
+}
+
+// Thermostat command topics: climax2mqtt/climate/<thermostat id>/<command>/set.
+const (
+	ThermostatLowCommand  = "target_low"
+	ThermostatHighCommand = "target_high"
+
+	// ThermostatCommandSubscription matches every thermostat command topic.
+	ThermostatCommandSubscription = "climax2mqtt/climate/+/+/set"
+)
+
+func ThermostatCommandTopic(id string, command string) string {
+	return fmt.Sprintf("climax2mqtt/climate/%s/%s/set", id, command)
 }

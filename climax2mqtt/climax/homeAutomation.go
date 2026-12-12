@@ -11,7 +11,7 @@ import (
 	"strconv"
 )
 
-// Writing rules back (/action/haPost) is not implemented yet.
+// Writing rules back (/action/haPost) is implemented in homeAutomationWrite.go.
 //
 // A rule edit in the panel's web UI (Settings > Home Automation, saved from
 // /setting/ha.htm) POSTs application/x-www-form-urlencoded to
@@ -93,6 +93,15 @@ func parseRule(index int, rule string, exec string) (HaRule, bool) {
 // GetHomeAutomationRules fetches and parses the panel's configured Home
 // Automation rules from /action/haGet. Empty rule slots are skipped.
 func (cfg *ClimaxConfig) GetHomeAutomationRules() ([]HaRule, error) {
+	body, err := cfg.fetchHaGetBody()
+	if err != nil {
+		return nil, err
+	}
+	return parseHaGetBody(body)
+}
+
+// fetchHaGetBody returns the raw /action/haGet response body.
+func (cfg *ClimaxConfig) fetchHaGetBody() ([]byte, error) {
 	urlStr := cfg.BaseUrl + "/action/haGet"
 
 	req, err := http.NewRequest("GET", urlStr, nil)
@@ -120,7 +129,7 @@ func (cfg *ClimaxConfig) GetHomeAutomationRules() ([]HaRule, error) {
 		return nil, err
 	}
 
-	return parseHaGetBody(body)
+	return body, nil
 }
 
 // parseHaGetBody parses a raw /action/haGet response body (see
