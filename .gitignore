@@ -1,0 +1,17 @@
+# Compiled binaries (go build output)
+climax2mqtt/main
+climax2mqtt/climax2mqtt
+*.exe
+*.test
+*.out
+bin/
+dist/
+
+# Local add-on options used when running outside Home Assistant
+climax2mqtt/data/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

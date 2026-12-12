@@ -10,7 +10,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// httpClient is shared by all panel calls. The timeout matters: the main loop
+// polls the panel sequentially, so a single hung request without a timeout
+// would stop every update for good. A var (not const) so tests can shorten it.
+var httpClient = &http.Client{Timeout: 10 * time.Second}
 
 type ClimaxConfig struct {
 	BaseUrl  string `yaml:"base_url" env:"climax_baseurl" json:"climax_baseurl"`
@@ -18,9 +24,23 @@ type ClimaxConfig struct {
 	Password string `yaml:"password" env:"climax_password" json:"climax_password"`
 }
 
-func (cfg *ClimaxConfig) AddHeaders(header *http.Header) {
-	header.Add("Authorization", "Basic YWRtaW46YWRtaW4xMjM0")
-	header.Add("Accept", "application/json")
+// String redacts the password so the config can be logged safely with %v/%+v.
+func (cfg ClimaxConfig) String() string {
+	return fmt.Sprintf("{BaseUrl:%s Username:%s Password:%s}", cfg.BaseUrl, cfg.Username, redact(cfg.Password))
+}
+
+func redact(secret string) string {
+	if secret == "" {
+		return "<empty>"
+	}
+	return "***"
+}
+
+// AddHeaders sets the panel's Basic Auth credentials (from the add-on
+// options, not hardcoded) and asks for a JSON response.
+func (cfg *ClimaxConfig) AddHeaders(req *http.Request) {
+	req.SetBasicAuth(cfg.Username, cfg.Password)
+	req.Header.Add("Accept", "application/json")
 }
 
 type ApiResponse struct {
@@ -56,10 +76,10 @@ func (cfg *ClimaxConfig) SetDeviceSwitch(deviceId string, switchState bool, pd .
 		return err
 	}
 
-	cfg.AddHeaders(&req.Header)
+	cfg.AddHeaders(req)
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
 		log.Printf("setDeviceSwitch: error making http request: %s\n", err)
 		return err
@@ -97,14 +117,19 @@ func (cfg *ClimaxConfig) GetDevices() ([]DeviceInterface, error) {
 		log.Printf("getDevices: could not create request: %s\n", err)
 		return nil, err
 	}
-	cfg.AddHeaders(&req.Header)
+	cfg.AddHeaders(req)
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
 		log.Printf("getDevices: error making http request: %s\n", err)
 		return nil, err
 	}
 	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		log.Printf("getDevices: unexpected status %d from %s\n", res.StatusCode, url)
+		return nil, fmt.Errorf("getDevices: unexpected status %d", res.StatusCode)
+	}
 
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
@@ -112,10 +137,17 @@ func (cfg *ClimaxConfig) GetDevices() ([]DeviceInterface, error) {
 		return nil, err
 	}
 
+	return parseDeviceListBody(body)
+}
+
+// parseDeviceListBody parses a raw /action/deviceListGet response body (see
+// testdata/deviceListGet_response.json for a real example) into devices.
+// Split out from GetDevices so it can be tested without an HTTP round trip.
+func parseDeviceListBody(body []byte) ([]DeviceInterface, error) {
 	var result struct {
 		Senrows []map[string]interface{} `json:"senrows"`
 	}
-	err = json.Unmarshal(body, &result)
+	err := json.Unmarshal(body, &result)
 	if err != nil {
 		log.Printf("getDevices: could not Unmarshal json: %s\n %s", err, string(body))
 		return nil, err
@@ -171,10 +203,10 @@ func (cfg *ClimaxConfig) GetDeviceHistory(count_optional ...int) ([]DeviceHistor
 		log.Printf("getDevices: could not create request: %s\n", err)
 		return nil, err
 	}
-	cfg.AddHeaders(&req.Header)
+	cfg.AddHeaders(req)
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := httpClient.Do(req)
 	if err != nil {
 		log.Printf("getDevices: error making http request: %s\n", err)
 		return nil, err

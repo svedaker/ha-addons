@@ -1,4 +1,13 @@
 
+- 0.2.0 Thermostats from Home Automation rules, security fixes and dependency updates
+  - New: Home Assistant climate entity per Home Automation temperature rule pair (low/high band + current temperature from the zone sensor)
+  - Security: panel login now uses climax_username/climax_password from the add-on options (was hardcoded)
+  - Security: passwords are no longer written to the add-on log
+  - Fix: 10 s timeout on panel requests so a hung panel no longer stops all updates
+  - Fix: out-of-order devices publish null (unknown in HA) instead of 0, so energy totals no longer reset
+  - Change: "Last Update" sensor renamed "Last Panel Response" and only updated when the Climax panel answers (goes unknown after 90 s without an answer); "Status" still shows whether the add-on is running
+  - Build: Go 1.26, paho.mqtt.golang v1.5.2, golang.org/x/net v0.65.0, golang.org/x/sync v0.25.0; build image set from build.yaml for all architectures
+
 - 0.1.15 Reduce runtime memory log spam by throttling periodic snapshots and lower default GOMEMLIMIT to 32 MiB
 - 0.1.14 Add MQTT heartbeat and status (LWT) with Home Assistant discovery for last update timestamp and online/offline state
 - 0.1.13 Added stage_class to mqtt discovery message

@@ -30,3 +30,20 @@ func (d DeviceRepository) AddOrUpdate(device DeviceInterface) bool {
 	}
 	return false
 }
+
+func (d *DeviceRepository) Remove(deviceID string) {
+	delete(d.devices, deviceID)
+}
+
+// IdsOfType returns the ids of all stored devices of the given type, e.g. to
+// detect which previously-seen devices have disappeared from the panel's
+// current list/rule set and should be unregistered.
+func (d DeviceRepository) IdsOfType(t DeviceType) []string {
+	var ids []string
+	for id, dev := range d.devices {
+		if dev.DeviceType() == t {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}

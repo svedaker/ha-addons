@@ -16,6 +16,15 @@ type MqttConfig struct {
 	Password string `yaml:"password" env:"mqtt_password" json:"mqtt_password" env-default:"mqtt"`
 }
 
+// String redacts the password so the config can be logged safely with %v/%+v.
+func (cfg MqttConfig) String() string {
+	password := "***"
+	if cfg.Password == "" {
+		password = "<empty>"
+	}
+	return fmt.Sprintf("{Server:%s Port:%d Username:%s Password:%s}", cfg.Server, cfg.Port, cfg.Username, password)
+}
+
 var messagePubHandler mqtt.MessageHandler = func(client mqtt.Client, msg mqtt.Message) {
 	log.Printf("mqtt: Received message: %s from topic: %s\n", msg.Payload(), msg.Topic())
 }
@@ -63,8 +72,10 @@ func Publish(client mqtt.Client, topic string, message interface{}, retain bool)
 	token.Wait()
 }
 
-// PublishHeartbeat publishes HA discovery for status/last update and current heartbeat state.
-func PublishHeartbeat(client mqtt.Client, ts time.Time, expireAfterSec int) {
+// PublishHeartbeat publishes HA discovery for the status and last panel
+// response sensors, and marks the add-on online. It says nothing about the
+// panel; see PublishLastPanelResponse.
+func PublishHeartbeat(client mqtt.Client, expireAfterSec int) {
 	statusConfig := map[string]interface{}{
 		"name":        "climax2mqtt Status",
 		"unique_id":   "climax2mqtt_status",
@@ -75,18 +86,31 @@ func PublishHeartbeat(client mqtt.Client, ts time.Time, expireAfterSec int) {
 	}
 	Publish(client, "homeassistant/binary_sensor/climax2mqtt/status/config", mustJSON(statusConfig), true)
 
-	heartbeatConfig := map[string]interface{}{
-		"name":         "climax2mqtt Last Update",
+	// unique_id and state topic are unchanged from the earlier "Last Update"
+	// sensor, so HA keeps the same entity; only its meaning and name changed.
+	lastResponseConfig := map[string]interface{}{
+		"name":         "climax2mqtt Last Panel Response",
 		"unique_id":    "climax2mqtt_last_update",
-		"state_topic":  "climax2mqtt/heartbeat/last_update",
+		"state_topic":  LastPanelResponseTopic,
 		"device_class": "timestamp",
 		"expire_after": expireAfterSec,
 		"icon":         "mdi:clock-outline",
 	}
-	Publish(client, "homeassistant/sensor/climax2mqtt/last_update/config", mustJSON(heartbeatConfig), true)
+	Publish(client, "homeassistant/sensor/climax2mqtt/last_update/config", mustJSON(lastResponseConfig), true)
 
 	Publish(client, "climax2mqtt/status", "online", true)
-	Publish(client, "climax2mqtt/heartbeat/last_update", ts.UTC().Format(time.RFC3339), false)
+}
+
+// LastPanelResponseTopic carries the time of the last successful answer from
+// the Climax panel.
+const LastPanelResponseTopic = "climax2mqtt/heartbeat/last_update"
+
+// PublishLastPanelResponse records that the Climax panel just answered. Call
+// it only after a successful panel request: the sensor's expire_after then
+// turns it "unknown" in HA when the panel stops answering, while
+// climax2mqtt/status still shows whether the add-on itself is running.
+func PublishLastPanelResponse(client mqtt.Client, ts time.Time) {
+	Publish(client, LastPanelResponseTopic, ts.UTC().Format(time.RFC3339), false)
 }
 
 // PublishOfflineStatus explicitly marks the service offline.

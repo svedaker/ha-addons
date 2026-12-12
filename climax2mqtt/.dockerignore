@@ -1,0 +1,36 @@
+# Docker build context is this add-on directory (climax2mqtt/), so this file
+# must live here — Docker only reads .dockerignore from the context root.
+# Deny-list: everything the build needs (go.mod, go.sum, *.go in this dir,
+# climax/, mqttService/) is sent; only things the image doesn't need are cut.
+
+# Git / editors
+.git
+.gitignore
+.vscode
+.idea
+
+# Docs and add-on metadata (read by the Supervisor, not by the build)
+*.md
+config.json
+build.yaml
+Dockerfile
+.dockerignore
+
+# Local runtime options and build outputs
+data/
+main
+climax2mqtt
+bin/
+dist/
+*.exe
+
+# Tests and their fixtures
+**/*_test.go
+**/testdata/
+
+# Temporary files
+tmp
+temp
+*.tmp
+*.log
+vendor

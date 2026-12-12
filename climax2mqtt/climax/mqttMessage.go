@@ -125,9 +125,15 @@ func (ts TemperatureSensor) MqttUpdateValueMessage() MqttMessage {
 	id := ts.Identify()
 	topic := fmt.Sprintf("climax2mqtt/sensors/%s/state", id)
 
-	// Payload structure reflecting the current state/value
+	// The key is always present, as null when the sensor is out of order: an
+	// out-of-order sensor has an empty status that would otherwise parse to a
+	// bogus 0 °C, and a missing key would be a template error in HA. null
+	// renders as "None", which HA MQTT treats as unknown.
 	payload := map[string]interface{}{
-		"temperature": ts.Temperature,
+		"temperature": nil,
+	}
+	if ts.IsOperational() {
+		payload["temperature"] = ts.Temperature
 	}
 
 	// Serialize the payload to JSON
@@ -139,18 +145,99 @@ func (ts TemperatureSensor) MqttUpdateValueMessage() MqttMessage {
 	return MqttMessage{topic, jsonData, false, nil}
 }
 
+// MqttUnregisterMessage clears a retained MQTT discovery config topic for the
+// given domain ("climate", "sensor", ...) and id, removing the entity from
+// Home Assistant. An empty payload on a retained topic clears the retained
+// message, which is the standard MQTT discovery removal mechanism — without
+// it, a device whose rules/config disappear from the panel would keep its
+// entity (with stale state) forever, since nothing else ever republishes to
+// that topic.
+func MqttUnregisterMessage(domain string, id string) MqttMessage {
+	topic := fmt.Sprintf("homeassistant/%s/%s/config", domain, id)
+	return MqttMessage{topic, []byte{}, true, nil}
+}
+
+func (t Thermostat) MqttDiscoveryMessageClimate() MqttMessage {
+	id := t.Identify()
+	topic := fmt.Sprintf("homeassistant/climate/%s/config", id)
+	stateTopic := fmt.Sprintf("climax2mqtt/sensors/%s/state", id)
+	payload := map[string]interface{}{
+		"unique_id":                       fmt.Sprintf("%s_climate", id),
+		"name":                            t.Name,
+		"temperature_unit":                "C",
+		"modes":                           []string{"heat_cool"},
+		"mode_state_topic":                stateTopic,
+		"mode_state_template":             "{{ value_json.mode }}",
+		"current_temperature_topic":       stateTopic,
+		"current_temperature_template":    "{{ value_json.current_temperature }}",
+		"temperature_low_state_topic":     stateTopic,
+		"temperature_low_state_template":  "{{ value_json.target_temperature_low }}",
+		"temperature_high_state_topic":    stateTopic,
+		"temperature_high_state_template": "{{ value_json.target_temperature_high }}",
+		"precision":                       0.1,
+		"temp_step":                       0.5,
+		"device": map[string]interface{}{
+			"identifiers":  []string{id},
+			"name":         t.Name,
+			"manufacturer": "Climax",
+			"model":        "Home Automation Thermostat",
+		},
+	}
+
+	jsonData, err := json.MarshalIndent(payload, "", "    ")
+	if err != nil {
+		return MqttMessage{topic, nil, false, err}
+	}
+	return MqttMessage{topic, jsonData, true, nil}
+}
+
+func (t Thermostat) MqttUpdateValueMessage() MqttMessage {
+	id := t.Identify()
+	topic := fmt.Sprintf("climax2mqtt/sensors/%s/state", id)
+
+	// current_temperature is always present, even as null, so
+	// current_temperature_template's "{{ value_json.current_temperature }}"
+	// never hits an undefined key (which would be a template error, not just
+	// an empty/unknown value) when the sensor is out of order.
+	payload := map[string]interface{}{
+		"mode":                    "heat_cool",
+		"target_temperature_low":  t.Band.Low,
+		"target_temperature_high": t.Band.High,
+		"current_temperature":     nil,
+	}
+	if t.HasCurrentTemp {
+		payload["current_temperature"] = t.CurrentTemp
+	}
+
+	jsonData, err := json.Marshal(payload)
+	if err != nil {
+		return MqttMessage{"", nil, false, fmt.Errorf("error serializing thermostat state update to JSON: %w", err)}
+	}
+
+	return MqttMessage{topic, jsonData, false, nil}
+}
+
 func (psm PowerSwitchMeter) MqttUpdateValueMessage() MqttMessage {
 	id := psm.Identify()
 	topic := fmt.Sprintf("climax2mqtt/sensors/%s/state", id)
 
-	onOffState := "OFF"
-	if psm.OnOff {
-		onOffState = "ON"
-	}
+	// Out of order: publish null for every value instead of the 0/OFF an empty
+	// status would parse to. energy is a total_increasing sensor, so a bogus 0
+	// would make HA treat it as a meter reset and double-count the next real
+	// reading. Keys stay present so the value templates never hit undefined.
 	payload := map[string]interface{}{
-		"power_state": onOffState,
-		"power":       math.Max(psm.Power, 0),
-		"energy":      psm.Energy,
+		"power_state": nil,
+		"power":       nil,
+		"energy":      nil,
+	}
+	if psm.IsOperational() {
+		onOffState := "OFF"
+		if psm.OnOff {
+			onOffState = "ON"
+		}
+		payload["power_state"] = onOffState
+		payload["power"] = math.Max(psm.Power, 0)
+		payload["energy"] = psm.Energy
 	}
 
 	jsonData, err := json.Marshal(payload)

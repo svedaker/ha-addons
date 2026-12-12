@@ -44,8 +44,8 @@ func main() {
 		return
 	}
 
-	log.Printf("MQTT Config: %+v\n", cfg.Mqtt)
-	log.Printf("Climax Config: %+v\n", cfg.Climax)
+	log.Printf("MQTT Config: %v\n", cfg.Mqtt)
+	log.Printf("Climax Config: %v\n", cfg.Climax)
 
 	server(&cfg)
 }
@@ -62,7 +62,7 @@ func server(config *Config) {
 	}
 
 	mqttService.Subscribe(mqttClient, "climax2mqtt/switches/#", messageHandler)
-	mqttService.PublishHeartbeat(mqttClient, time.Now(), heartbeatExpireSec)
+	mqttService.PublishHeartbeat(mqttClient, heartbeatExpireSec)
 
 	// Periodically fetch devices and publish updates
 	ticker := time.NewTicker(pollInterval)
@@ -74,22 +74,11 @@ func server(config *Config) {
 	for {
 		select {
 		case <-ticker.C:
-			mqttService.PublishHeartbeat(mqttClient, time.Now(), heartbeatExpireSec)
-			devices, err := config.Climax.GetDevices()
-			if err != nil {
+			mqttService.PublishHeartbeat(mqttClient, heartbeatExpireSec)
+			if err := pollOnce(config, &repo, mqttClient); err != nil {
 				log.Printf("Error fetching devices: %v", err)
 				logMemoryUsage("after poll error")
 				continue
-			}
-			for _, device := range devices {
-				deviceId := device.Identify()
-
-				if repo.IsNewDevice(deviceId) {
-					publishDiscoveryMessages(device, mqttClient)
-				}
-				if repo.AddOrUpdate(device) {
-					publishUpdateValueMessage(device, mqttClient)
-				}
 			}
 			logMemoryUsage("after poll")
 		case sig := <-sigCh:
@@ -97,6 +86,60 @@ func server(config *Config) {
 			mqttService.PublishOfflineStatus(mqttClient)
 			return
 		}
+	}
+}
+
+// pollOnce fetches the device list and the Home Automation rules from the
+// panel and publishes discovery/state for anything new or changed. Only a
+// failed device fetch is returned as an error; a failed rules fetch is logged
+// and leaves the thermostats as they were until the next poll.
+func pollOnce(config *Config, repo *climax.DeviceRepository, mqttClient mqtt.Client) error {
+	devices, err := config.Climax.GetDevices()
+	if err != nil {
+		return err
+	}
+	// The panel answered: this, not the poll tick, is what "last panel
+	// response" in HA means. A failed fetch above publishes nothing, so the
+	// sensor goes stale and expire_after marks it unknown.
+	mqttService.PublishLastPanelResponse(mqttClient, time.Now())
+
+	for _, device := range devices {
+		publishIfNewOrChanged(device, repo, mqttClient)
+	}
+
+	rules, err := config.Climax.GetHomeAutomationRules()
+	if err != nil {
+		log.Printf("Error fetching home automation rules: %v", err)
+		return nil
+	}
+	thermostats := climax.NewThermostats(rules, devices)
+	currentThermostatIds := make(map[string]bool, len(thermostats))
+	for _, thermostat := range thermostats {
+		currentThermostatIds[thermostat.Identify()] = true
+		publishIfNewOrChanged(thermostat, repo, mqttClient)
+	}
+	// A thermostat whose rules disappeared from the panel (band removed or
+	// its zone deleted) is no longer in thermostats this poll. Clear its
+	// retained discovery message so it doesn't linger in HA forever with
+	// stale target temperatures.
+	for _, deviceId := range repo.IdsOfType(climax.Home_Automation_Thermostat) {
+		if currentThermostatIds[deviceId] {
+			continue
+		}
+		log.Printf("Thermostat %s no longer present, unregistering\n", deviceId)
+		unregister := climax.MqttUnregisterMessage("climate", deviceId)
+		mqttService.Publish(mqttClient, unregister.Topic, unregister.Message, unregister.Retain)
+		repo.Remove(deviceId)
+	}
+	return nil
+}
+
+func publishIfNewOrChanged(device climax.DeviceInterface, repo *climax.DeviceRepository, mqttClient mqtt.Client) {
+	if repo.IsNewDevice(device.Identify()) {
+		publishDiscoveryMessages(device, mqttClient)
+	}
+	if repo.AddOrUpdate(device) {
+		publishUpdateValueMessage(device, mqttClient)
 	}
 }
 
@@ -145,6 +188,8 @@ func publishDiscoveryMessages(device climax.DeviceInterface, mqttClient mqtt.Cli
 		publishIfNoError(dev.MqttDiscoveryMessageEnergy(), device, mqttClient)
 		publishIfNoError(dev.MqttDiscoveryMessageSwitch(), device, mqttClient)
 		publishIfNoError(dev.MqttDiscoveryMessagePower(), device, mqttClient)
+	case climax.Thermostat:
+		publishIfNoError(dev.MqttDiscoveryMessageClimate(), device, mqttClient)
 	default:
 		log.Printf("Unsupported device type for device Id %s %s", dev.Identify(), dev)
 	}
@@ -155,6 +200,8 @@ func publishUpdateValueMessage(device climax.DeviceInterface, mqttClient mqtt.Cl
 	case climax.TemperatureSensor:
 		publishIfNoError(dev.MqttUpdateValueMessage(), device, mqttClient)
 	case climax.PowerSwitchMeter:
+		publishIfNoError(dev.MqttUpdateValueMessage(), device, mqttClient)
+	case climax.Thermostat:
 		publishIfNoError(dev.MqttUpdateValueMessage(), device, mqttClient)
 	default:
 		log.Printf("Unsupported device type for device ID %s", dev.Identify())

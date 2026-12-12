@@ -17,6 +17,9 @@ const (
 	Power_Switch_Meter DeviceType = 48
 	Room_Sensor        DeviceType = 54
 	Hue_Sensor         DeviceType = 74
+	// Synthetic device type for a thermostat derived from the panel's Home
+	// Automation rules (/action/haGet) — not a real Climax device type.
+	Home_Automation_Thermostat DeviceType = 200
 )
 
 type DeviceInterface interface {
@@ -52,6 +55,13 @@ func (t Device) Identify() string {
 
 func (t Device) State() string {
 	return t.Status + strconv.Itoa(int(t.Cond))
+}
+
+// IsOperational reports whether the panel considers the device working
+// (cond_ok=1). An "Out Of Order" device has an empty status, so its parsed
+// values (temperature, power, energy) are zeros, not real readings.
+func (t Device) IsOperational() bool {
+	return t.Cond == 1
 }
 
 type PowerSwitchMeter struct {

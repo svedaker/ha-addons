@@ -1,0 +1,88 @@
+package climax
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+// decodeState unmarshals an update message and checks every expected key is
+// present (as a value or null), since HA's value templates fail on missing keys.
+func decodeState(t *testing.T, msg MqttMessage, keys ...string) map[string]interface{} {
+	t.Helper()
+	if msg.Err != nil {
+		t.Fatal(msg.Err)
+	}
+	if msg.Retain {
+		t.Error("state messages should not be retained")
+	}
+	var state map[string]interface{}
+	if err := json.Unmarshal(msg.Message, &state); err != nil {
+		t.Fatalf("invalid JSON %s: %v", msg.Message, err)
+	}
+	for _, key := range keys {
+		if _, present := state[key]; !present {
+			t.Errorf("key %q missing from %s", key, msg.Message)
+		}
+	}
+	return state
+}
+
+func TestTemperatureSensorUpdate_Operational(t *testing.T) {
+	sensor := TemperatureSensor{Device: Device{Id: "ZB:7b1c01", Cond: 1}, Temperature: 1.06}
+	msg := sensor.MqttUpdateValueMessage()
+
+	if msg.Topic != "climax2mqtt/sensors/ZB7b1c01/state" {
+		t.Errorf("unexpected topic %s", msg.Topic)
+	}
+	state := decodeState(t, msg, "temperature")
+	if got, _ := state["temperature"].(float64); float32(got) != 1.06 {
+		t.Errorf("expected temperature 1.06, got %v", state["temperature"])
+	}
+}
+
+func TestTemperatureSensorUpdate_OutOfOrderPublishesNull(t *testing.T) {
+	sensor := TemperatureSensor{Device: Device{Id: "ZB:445001", Cond: 0}, Temperature: 0}
+	state := decodeState(t, sensor.MqttUpdateValueMessage(), "temperature")
+
+	if state["temperature"] != nil {
+		t.Errorf("expected null temperature for out-of-order sensor, got %v", state["temperature"])
+	}
+}
+
+func TestPowerSwitchMeterUpdate_Operational(t *testing.T) {
+	meter := PowerSwitchMeter{Device: Device{Id: "ZB:654c01", Cond: 1}, OnOff: true, Power: -0.5, Energy: 3.25}
+	state := decodeState(t, meter.MqttUpdateValueMessage(), "power_state", "power", "energy")
+
+	if state["power_state"] != "ON" {
+		t.Errorf("expected power_state ON, got %v", state["power_state"])
+	}
+	if state["power"] != 0.0 {
+		t.Errorf("expected negative power clamped to 0, got %v", state["power"])
+	}
+	if state["energy"] != 3.25 {
+		t.Errorf("expected energy 3.25, got %v", state["energy"])
+	}
+}
+
+func TestPowerSwitchMeterUpdate_OutOfOrderPublishesNull(t *testing.T) {
+	meter := PowerSwitchMeter{Device: Device{Id: "ZB:654c01", Cond: 0}}
+	state := decodeState(t, meter.MqttUpdateValueMessage(), "power_state", "power", "energy")
+
+	for _, key := range []string{"power_state", "power", "energy"} {
+		if state[key] != nil {
+			t.Errorf("expected null %s for out-of-order meter (a 0 energy would look like a meter reset in HA), got %v", key, state[key])
+		}
+	}
+}
+
+func TestThermostatUpdate_OutOfOrderPublishesNullCurrentTemperature(t *testing.T) {
+	thermostat := Thermostat{Band: ThermostatBand{Area: 1, Zone: 6, Group: 1, Low: 20, High: 22}, HasCurrentTemp: false}
+	state := decodeState(t, thermostat.MqttUpdateValueMessage(), "mode", "current_temperature", "target_temperature_low", "target_temperature_high")
+
+	if state["current_temperature"] != nil {
+		t.Errorf("expected null current_temperature, got %v", state["current_temperature"])
+	}
+	if state["target_temperature_low"] != 20.0 || state["target_temperature_high"] != 22.0 {
+		t.Errorf("unexpected targets %v / %v", state["target_temperature_low"], state["target_temperature_high"])
+	}
+}
