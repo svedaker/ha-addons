@@ -1,4 +1,6 @@
 
+- 0.4.1 Fix: no Online state for device types without HA entities (smoke detector, Hue sensor)
+
 - 0.4.0 Online sensor per device
   - New: a diagnostic "Online" connectivity sensor per temperature sensor and power switch; it changes only when the device goes out of or back in order, so its last changed time in HA is when the device last stopped or resumed reporting
   - The Online state is retained (correct right after an HA restart) and follows the add-on status, so it shows unavailable while the add-on is stopped

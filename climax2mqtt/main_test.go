@@ -322,4 +322,11 @@ func TestPollOnce_OnlineIsSentOnlyWhenTheConditionChanges(t *testing.T) {
 	if got := client.messages(onlineState); len(got) != 1 || got[0] != "ON" {
 		t.Errorf("expected a single ON over three unchanged polls, got %v", got)
 	}
+	// The smoke detector (type 11) and Hue sensor (type 74) get no HA
+	// entities, so they must not leave orphaned retained Online states.
+	for _, id := range []string{"ZB9f1101", "ZBd29f01"} {
+		if got := client.messages(climax.OnlineTopic(id)); len(got) != 0 {
+			t.Errorf("unsupported device %s should get no Online state, got %v", id, got)
+		}
+	}
 }

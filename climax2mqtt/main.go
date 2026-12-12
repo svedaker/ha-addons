@@ -132,7 +132,7 @@ func pollOnce(config *Config, repo *climax.DeviceRepository, conditions *climax.
 			log.Println(change.Message)
 		}
 		publishIfNewOrChanged(device, repo, mqttClient)
-		if change.Changed {
+		if change.Changed && hasOnlineSensor(device) {
 			// Only on a change: HA's last_changed on the Online sensor is
 			// then exactly when the device stopped or resumed reporting.
 			online := climax.MqttOnlineMessage(device.Identify(), change.Operational)
@@ -241,6 +241,17 @@ func publishDiscoveryMessages(device climax.DeviceInterface, mqttClient mqtt.Cli
 	default:
 		log.Printf("Unsupported device type for device Id %s %s", dev.Identify(), dev)
 	}
+}
+
+// hasOnlineSensor reports whether publishDiscoveryMessages registers an
+// Online sensor for the device; other types would get an orphaned retained
+// state that no HA entity reads.
+func hasOnlineSensor(device climax.DeviceInterface) bool {
+	switch device.(type) {
+	case climax.TemperatureSensor, climax.PowerSwitchMeter:
+		return true
+	}
+	return false
 }
 
 func publishUpdateValueMessage(device climax.DeviceInterface, mqttClient mqtt.Client) {
