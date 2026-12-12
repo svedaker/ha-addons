@@ -165,7 +165,7 @@ func (t Thermostat) MqttDiscoveryMessageClimate() MqttMessage {
 		"unique_id":                       fmt.Sprintf("%s_climate", id),
 		"name":                            nil, // entity takes the device name ("Kök", not "Kök Kök")
 		"temperature_unit":                "C",
-		"modes":                           []string{"heat_cool"},
+		"modes":                           []string{"heat"}, // the panel rules only switch heating on/off; it cannot cool
 		"mode_state_topic":                stateTopic,
 		"mode_state_template":             "{{ value_json.mode }}",
 		"current_temperature_topic":       stateTopic,
@@ -203,7 +203,7 @@ func (t Thermostat) MqttUpdateValueMessage() MqttMessage {
 	// never hits an undefined key (which would be a template error, not just
 	// an empty/unknown value) when the sensor is out of order.
 	payload := map[string]interface{}{
-		"mode":                    "heat_cool",
+		"mode":                    "heat",
 		"target_temperature_low":  t.Band.Low,
 		"target_temperature_high": t.Band.High,
 		"current_temperature":     nil,

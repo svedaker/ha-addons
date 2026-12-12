@@ -1,4 +1,6 @@
 
+- 0.2.2 Thermostats use mode "heat" instead of "heat_cool": the panel rules only switch heating on and off
+
 - 0.2.1 Fix entities staying unknown after discovery
   - Fix: first state is sent on the poll after discovery (~10 s later); sent together with discovery it arrived before HA subscribed and was lost
   - Fix: thermostats are named after the device only ("Kök", not "Kök Kök") and accept -30..40 °C so outdoor bands like -7/-4 °C are not clamped

@@ -106,3 +106,21 @@ func TestThermostatDiscovery_UsesDeviceNameAndWideTemperatureRange(t *testing.T)
 		t.Errorf("band %v..%v must fit inside min/max %v..%v", thermostat.Band.Low, thermostat.Band.High, minTemp, maxTemp)
 	}
 }
+
+func TestThermostat_IsHeatOnly(t *testing.T) {
+	thermostat := Thermostat{Band: ThermostatBand{Area: 1, Zone: 1, Group: 2, Low: -7, High: -4}, Name: "Vardagsrum"}
+
+	var discovery map[string]interface{}
+	if err := json.Unmarshal(thermostat.MqttDiscoveryMessageClimate().Message, &discovery); err != nil {
+		t.Fatal(err)
+	}
+	modes, _ := discovery["modes"].([]interface{})
+	if len(modes) != 1 || modes[0] != "heat" {
+		t.Errorf("expected modes [heat] (the panel cannot cool), got %v", discovery["modes"])
+	}
+
+	state := decodeState(t, thermostat.MqttUpdateValueMessage(), "mode")
+	if state["mode"] != "heat" {
+		t.Errorf("expected mode heat, got %v", state["mode"])
+	}
+}
