@@ -151,3 +151,51 @@ func TestPollOnce_RulesFetchFails_StillCountsAsPanelResponse(t *testing.T) {
 		t.Error("the device list answered, so the panel response should still be recorded")
 	}
 }
+
+func TestPollOnce_StateIsSentOnThePollAfterDiscovery(t *testing.T) {
+	panel := fakePanel(t)
+	config := &Config{Climax: climax.ClimaxConfig{BaseUrl: panel.URL}}
+	repo := climax.NewMemoryDeviceRepository()
+	client := newRecordingClient()
+
+	const sensorConfig = "homeassistant/sensor/ZB7b1c01/temperature/config"
+	const sensorState = "climax2mqtt/sensors/ZB7b1c01/state"
+	const thermostatConfig = "homeassistant/climate/ha_thermostat_a1z1g2/config"
+	const thermostatState = "climax2mqtt/sensors/ha_thermostat_a1z1g2/state"
+
+	if err := pollOnce(config, &repo, client); err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range []string{sensorConfig, thermostatConfig} {
+		if len(client.messages(topic)) != 1 {
+			t.Errorf("first poll: expected discovery on %s", topic)
+		}
+	}
+	for _, topic := range []string{sensorState, thermostatState} {
+		if got := client.messages(topic); len(got) != 0 {
+			t.Errorf("first poll: state on %s would be lost before HA subscribes, got %v", topic, got)
+		}
+	}
+
+	if err := pollOnce(config, &repo, client); err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range []string{sensorConfig, thermostatConfig} {
+		if len(client.messages(topic)) != 1 {
+			t.Errorf("second poll: discovery on %s should not be repeated", topic)
+		}
+	}
+	for _, topic := range []string{sensorState, thermostatState} {
+		if len(client.messages(topic)) != 1 {
+			t.Errorf("second poll: expected the first state on %s", topic)
+		}
+	}
+
+	// Nothing changed on the panel, so a third poll sends no new state.
+	if err := pollOnce(config, &repo, client); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.messages(thermostatState); len(got) != 1 {
+		t.Errorf("third poll: unchanged thermostat should not be republished, got %d messages", len(got))
+	}
+}

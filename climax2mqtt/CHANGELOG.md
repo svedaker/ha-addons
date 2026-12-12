@@ -1,4 +1,8 @@
 
+- 0.2.1 Fix entities staying unknown after discovery
+  - Fix: first state is sent on the poll after discovery (~10 s later); sent together with discovery it arrived before HA subscribed and was lost
+  - Fix: thermostats are named after the device only ("Kök", not "Kök Kök") and accept -30..40 °C so outdoor bands like -7/-4 °C are not clamped
+
 - 0.2.0 Thermostats from Home Automation rules, security fixes and dependency updates
   - New: Home Assistant climate entity per Home Automation temperature rule pair (low/high band + current temperature from the zone sensor)
   - Security: panel login now uses climax_username/climax_password from the add-on options (was hardcoded)

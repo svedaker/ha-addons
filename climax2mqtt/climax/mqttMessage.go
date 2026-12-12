@@ -163,7 +163,7 @@ func (t Thermostat) MqttDiscoveryMessageClimate() MqttMessage {
 	stateTopic := fmt.Sprintf("climax2mqtt/sensors/%s/state", id)
 	payload := map[string]interface{}{
 		"unique_id":                       fmt.Sprintf("%s_climate", id),
-		"name":                            t.Name,
+		"name":                            nil, // entity takes the device name ("Kök", not "Kök Kök")
 		"temperature_unit":                "C",
 		"modes":                           []string{"heat_cool"},
 		"mode_state_topic":                stateTopic,
@@ -176,6 +176,9 @@ func (t Thermostat) MqttDiscoveryMessageClimate() MqttMessage {
 		"temperature_high_state_template": "{{ value_json.target_temperature_high }}",
 		"precision":                       0.1,
 		"temp_step":                       0.5,
+		// HA defaults to 7-35 °C, which would clamp outdoor bands like -7/-4 °C.
+		"min_temp": -30,
+		"max_temp": 40,
 		"device": map[string]interface{}{
 			"identifiers":  []string{id},
 			"name":         t.Name,

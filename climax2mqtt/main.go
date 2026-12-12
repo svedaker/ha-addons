@@ -136,7 +136,13 @@ func pollOnce(config *Config, repo *climax.DeviceRepository, mqttClient mqtt.Cli
 
 func publishIfNewOrChanged(device climax.DeviceInterface, repo *climax.DeviceRepository, mqttClient mqtt.Client) {
 	if repo.IsNewDevice(device.Identify()) {
+		// Discovery only in this poll: HA subscribes to the state topic
+		// after handling discovery, so a state sent now would be lost.
+		// The device isn't stored yet, so AddOrUpdate sends its first
+		// state on the next poll (~10 s later).
 		publishDiscoveryMessages(device, mqttClient)
+		repo.MarkDiscovered(device)
+		return
 	}
 	if repo.AddOrUpdate(device) {
 		publishUpdateValueMessage(device, mqttClient)

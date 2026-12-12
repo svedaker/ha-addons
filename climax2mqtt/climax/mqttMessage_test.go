@@ -86,3 +86,23 @@ func TestThermostatUpdate_OutOfOrderPublishesNullCurrentTemperature(t *testing.T
 		t.Errorf("unexpected targets %v / %v", state["target_temperature_low"], state["target_temperature_high"])
 	}
 }
+
+func TestThermostatDiscovery_UsesDeviceNameAndWideTemperatureRange(t *testing.T) {
+	thermostat := Thermostat{Band: ThermostatBand{Area: 1, Zone: 1, Group: 2, Low: -7, High: -4}, Name: "Vardagsrum"}
+	msg := thermostat.MqttDiscoveryMessageClimate()
+	if msg.Err != nil {
+		t.Fatal(msg.Err)
+	}
+	var config map[string]interface{}
+	if err := json.Unmarshal(msg.Message, &config); err != nil {
+		t.Fatal(err)
+	}
+	if name, present := config["name"]; !present || name != nil {
+		t.Errorf("expected \"name\": null so HA shows only the device name, got %v (present=%t)", name, present)
+	}
+	minTemp, _ := config["min_temp"].(float64)
+	maxTemp, _ := config["max_temp"].(float64)
+	if minTemp > float64(thermostat.Band.Low) || maxTemp < float64(thermostat.Band.High) {
+		t.Errorf("band %v..%v must fit inside min/max %v..%v", thermostat.Band.Low, thermostat.Band.High, minTemp, maxTemp)
+	}
+}
