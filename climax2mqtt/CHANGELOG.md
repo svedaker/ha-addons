@@ -1,4 +1,9 @@
 
+- 0.4.0 Online sensor per device
+  - New: a diagnostic "Online" connectivity sensor per temperature sensor and power switch; it changes only when the device goes out of or back in order, so its last changed time in HA is when the device last stopped or resumed reporting
+  - The Online state is retained (correct right after an HA restart) and follows the add-on status, so it shows unavailable while the add-on is stopped
+  - Fix: devices without a name are logged as "unnamed" instead of a blank name
+
 - 0.3.1 Quieter log, shorter names, retries
   - Change: a device going out of order or coming back is logged once, with its last value and when that value last changed, instead of every 10 s
   - Fix: entity names no longer repeat the device name ("Kök 3 Power Switch", not "Kök 3 Kök 3 Power Switch")

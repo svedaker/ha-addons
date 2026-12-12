@@ -298,3 +298,28 @@ func TestHandleThermostatCommand_BadInputIsPermanent(t *testing.T) {
 		t.Errorf("a bad payload should never be retried, got %v", err)
 	}
 }
+
+func TestPollOnce_OnlineIsSentOnlyWhenTheConditionChanges(t *testing.T) {
+	panel := fakePanel(t)
+	config := &Config{Climax: climax.ClimaxConfig{BaseUrl: panel.URL}}
+	repo := climax.NewMemoryDeviceRepository()
+	conditions := climax.NewConditionTracker()
+	client := newRecordingClient()
+
+	const onlineConfig = "homeassistant/binary_sensor/ZB7b1c01/online/config"
+	onlineState := climax.OnlineTopic("ZB7b1c01")
+
+	for poll := 0; poll < 3; poll++ {
+		if err := pollOnce(config, &repo, conditions, client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := client.messages(onlineConfig); len(got) != 1 {
+		t.Errorf("expected one Online discovery, got %d", len(got))
+	}
+	// Retained, so it is not lost before HA subscribes; and sent once, so
+	// last_changed in HA is when the condition changed, not the last poll.
+	if got := client.messages(onlineState); len(got) != 1 || got[0] != "ON" {
+		t.Errorf("expected a single ON over three unchanged polls, got %v", got)
+	}
+}

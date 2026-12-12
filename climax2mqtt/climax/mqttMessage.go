@@ -267,3 +267,64 @@ const (
 func ThermostatCommandTopic(id string, command string) string {
 	return fmt.Sprintf("climax2mqtt/climate/%s/%s/set", id, command)
 }
+
+// AvailabilityTopic is the add-on's own LWT status topic ("online"/"offline").
+const AvailabilityTopic = "climax2mqtt/status"
+
+// OnlineTopic carries a device's Online state: "ON" while the panel reports
+// it in order, "OFF" while it is out of order.
+func OnlineTopic(id string) string {
+	return fmt.Sprintf("climax2mqtt/sensors/%s/online", id)
+}
+
+// onlineDiscoveryMessage registers the diagnostic Online binary_sensor on the
+// same HA device as the device's other entities. Its last_changed in HA is
+// when the device stopped (or started) reporting, i.e. "last seen".
+func onlineDiscoveryMessage(id string, deviceName string, model string) MqttMessage {
+	topic := fmt.Sprintf("homeassistant/binary_sensor/%s/online/config", id)
+	payload := map[string]interface{}{
+		"unique_id":       fmt.Sprintf("%s_online", id),
+		"name":            "Online",
+		"device_class":    "connectivity",
+		"entity_category": "diagnostic",
+		"state_topic":     OnlineTopic(id),
+		"payload_on":      "ON",
+		"payload_off":     "OFF",
+		// The state is retained, so without this a stopped add-on would
+		// leave a stale "ON"; with it HA shows unavailable instead.
+		"availability_topic":    AvailabilityTopic,
+		"payload_available":     "online",
+		"payload_not_available": "offline",
+		"device": map[string]interface{}{
+			"identifiers":  []string{id},
+			"name":         deviceName,
+			"manufacturer": "Climax",
+			"model":        model,
+		},
+	}
+
+	jsonData, err := json.MarshalIndent(payload, "", "    ")
+	if err != nil {
+		return MqttMessage{topic, nil, false, err}
+	}
+	return MqttMessage{topic, jsonData, true, nil}
+}
+
+func (ts TemperatureSensor) MqttDiscoveryMessageOnline() MqttMessage {
+	return onlineDiscoveryMessage(ts.Identify(), ts.Name, "Temperature Sensor")
+}
+
+func (psm PowerSwitchMeter) MqttDiscoveryMessageOnline() MqttMessage {
+	return onlineDiscoveryMessage(psm.Identify(), psm.Name, "Power Switch Meter")
+}
+
+// MqttOnlineMessage is the Online state. It is only sent when the condition
+// changes, and retained so HA has it right after a restart instead of
+// "unknown" until the next change, which could be days away.
+func MqttOnlineMessage(id string, online bool) MqttMessage {
+	state := "OFF"
+	if online {
+		state = "ON"
+	}
+	return MqttMessage{OnlineTopic(id), []byte(state), true, nil}
+}

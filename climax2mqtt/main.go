@@ -127,10 +127,17 @@ func pollOnce(config *Config, repo *climax.DeviceRepository, conditions *climax.
 	mqttService.PublishLastPanelResponse(mqttClient, time.Now())
 
 	for _, device := range devices {
-		if change := conditions.Observe(device); change != "" {
-			log.Println(change)
+		change := conditions.Observe(device)
+		if change.Message != "" {
+			log.Println(change.Message)
 		}
 		publishIfNewOrChanged(device, repo, mqttClient)
+		if change.Changed {
+			// Only on a change: HA's last_changed on the Online sensor is
+			// then exactly when the device stopped or resumed reporting.
+			online := climax.MqttOnlineMessage(device.Identify(), change.Operational)
+			publishIfNoError(online, device, mqttClient)
+		}
 	}
 
 	rules, err := config.Climax.GetHomeAutomationRules()
@@ -223,7 +230,9 @@ func publishDiscoveryMessages(device climax.DeviceInterface, mqttClient mqtt.Cli
 	switch dev := device.(type) {
 	case climax.TemperatureSensor:
 		publishIfNoError(dev.MqttDiscoveryMessageTemperature(), device, mqttClient)
+		publishIfNoError(dev.MqttDiscoveryMessageOnline(), device, mqttClient)
 	case climax.PowerSwitchMeter:
+		publishIfNoError(dev.MqttDiscoveryMessageOnline(), device, mqttClient)
 		publishIfNoError(dev.MqttDiscoveryMessageEnergy(), device, mqttClient)
 		publishIfNoError(dev.MqttDiscoveryMessageSwitch(), device, mqttClient)
 		publishIfNoError(dev.MqttDiscoveryMessagePower(), device, mqttClient)

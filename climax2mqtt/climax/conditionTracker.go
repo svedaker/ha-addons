@@ -14,8 +14,14 @@ type conditionReporter interface {
 	StatusText() string
 }
 
-func (t Device) DisplayName() string { return t.Name }
-func (t Device) StatusText() string  { return t.Status }
+// DisplayName is the panel name, or "unnamed" for devices without one.
+func (t Device) DisplayName() string {
+	if t.Name == "" {
+		return "unnamed"
+	}
+	return t.Name
+}
+func (t Device) StatusText() string { return t.Status }
 
 type deviceCondition struct {
 	operational     bool
@@ -36,27 +42,45 @@ func NewConditionTracker() *ConditionTracker {
 	return &ConditionTracker{devices: make(map[string]*deviceCondition), now: time.Now}
 }
 
-// Observe records the device's current condition and returns a log message
-// when it changed since the previous poll, or "" when there is nothing new.
-func (c *ConditionTracker) Observe(device DeviceInterface) string {
+// ConditionChange is what Observe learned about a device on this poll.
+type ConditionChange struct {
+	// Message is a log line when the condition changed, "" otherwise.
+	Message string
+	// Changed is true when HA's Online sensor needs a new state: the first
+	// time the device is seen, and whenever it goes out of or back in order.
+	Changed bool
+	// Operational is the device's condition on this poll.
+	Operational bool
+}
+
+// Observe records the device's current condition and reports whether it
+// changed since the previous poll. Devices that are not tracked (synthetic
+// ones such as Thermostat) always return the zero ConditionChange.
+func (c *ConditionTracker) Observe(device DeviceInterface) ConditionChange {
 	reporter, ok := device.(conditionReporter)
 	if !ok {
-		return ""
+		return ConditionChange{}
 	}
+	operational := reporter.IsOperational()
+	message, changed := c.observe(reporter, operational)
+	return ConditionChange{Message: message, Changed: changed, Operational: operational}
+}
+
+func (c *ConditionTracker) observe(reporter conditionReporter, operational bool) (string, bool) {
 	now := c.now()
 	label := fmt.Sprintf("%s (%s)", reporter.DisplayName(), reporter.Identify())
-	operational := reporter.IsOperational()
 	status := reporter.StatusText()
 
 	previous, seen := c.devices[reporter.Identify()]
 	if !seen {
-		previous = &deviceCondition{operational: true}
+		previous = &deviceCondition{operational: operational}
 		c.devices[reporter.Identify()] = previous
 		if !operational {
-			previous.operational = false
 			previous.outOfOrderSince = now
-			return fmt.Sprintf("%s is out of order; no reading since the add-on started", label)
+			return fmt.Sprintf("%s is out of order; no reading since the add-on started", label), true
 		}
+		previous.lastValue, previous.lastValueAt = status, now
+		return "", true
 	}
 
 	switch {
@@ -64,23 +88,23 @@ func (c *ConditionTracker) Observe(device DeviceInterface) string {
 		if status != previous.lastValue {
 			previous.lastValue, previous.lastValueAt = status, now
 		}
-		return ""
+		return "", false
 
 	case !operational && previous.operational:
 		previous.operational = false
 		previous.outOfOrderSince = now
 		if previous.lastValue == "" {
-			return fmt.Sprintf("%s went out of order; no earlier reading", label)
+			return fmt.Sprintf("%s went out of order; no earlier reading", label), true
 		}
 		return fmt.Sprintf("%s went out of order; last value %q, unchanged since %s",
-			label, previous.lastValue, previous.lastValueAt.Format(time.DateTime))
+			label, previous.lastValue, previous.lastValueAt.Format(time.DateTime)), true
 
 	case operational && !previous.operational:
 		previous.operational = true
 		since := previous.outOfOrderSince
 		previous.lastValue, previous.lastValueAt = status, now
 		return fmt.Sprintf("%s is back in order with %q (out of order since %s, %s)",
-			label, status, since.Format(time.DateTime), now.Sub(since).Round(time.Second))
+			label, status, since.Format(time.DateTime), now.Sub(since).Round(time.Second)), true
 	}
-	return "" // still out of order: already logged when it happened
+	return "", false // still out of order: already logged when it happened
 }

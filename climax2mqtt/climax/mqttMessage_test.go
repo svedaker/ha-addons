@@ -158,3 +158,43 @@ func TestDiscoveryNamesDoNotRepeatDeviceName(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlineDiscovery_IsDiagnosticConnectivityOnTheSameDevice(t *testing.T) {
+	sensor := TemperatureSensor{Device: Device{Id: "ZB:445001", Name: "Kök"}}
+	msg := sensor.MqttDiscoveryMessageOnline()
+	if msg.Err != nil || !msg.Retain {
+		t.Fatalf("discovery should be retained without error: %+v", msg)
+	}
+	if msg.Topic != "homeassistant/binary_sensor/ZB445001/online/config" {
+		t.Errorf("unexpected topic %s", msg.Topic)
+	}
+	var config map[string]interface{}
+	if err := json.Unmarshal(msg.Message, &config); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"device_class":       "connectivity",
+		"entity_category":    "diagnostic",
+		"name":               "Online",
+		"state_topic":        "climax2mqtt/sensors/ZB445001/online",
+		"availability_topic": AvailabilityTopic,
+	} {
+		if config[key] != want {
+			t.Errorf("%s = %v, want %q", key, config[key], want)
+		}
+	}
+	// Same identifiers as the temperature entity, so HA puts both on one device.
+	ids := config["device"].(map[string]interface{})["identifiers"].([]interface{})
+	if len(ids) != 1 || ids[0] != sensor.Identify() {
+		t.Errorf("device identifiers = %v, want [%s]", ids, sensor.Identify())
+	}
+}
+
+func TestOnlineState_IsRetainedOnOff(t *testing.T) {
+	for online, want := range map[bool]string{true: "ON", false: "OFF"} {
+		msg := MqttOnlineMessage("ZB445001", online)
+		if string(msg.Message) != want || !msg.Retain {
+			t.Errorf("online=%v: got %q retained=%v, want %q retained", online, msg.Message, msg.Retain, want)
+		}
+	}
+}

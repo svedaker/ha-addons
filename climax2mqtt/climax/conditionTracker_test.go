@@ -16,7 +16,7 @@ func TestConditionTracker_LogsOnlyChangesWithLastValue(t *testing.T) {
 	tracker.now = func() time.Time { return clock }
 	step := func(d time.Duration, device DeviceInterface) string {
 		clock = clock.Add(d)
-		return tracker.Observe(device)
+		return tracker.Observe(device).Message
 	}
 
 	if msg := step(0, sensorWith(1, "6.68 °C")); msg != "" {
@@ -51,18 +51,61 @@ func TestConditionTracker_LogsOnlyChangesWithLastValue(t *testing.T) {
 
 func TestConditionTracker_OutOfOrderAtStart(t *testing.T) {
 	tracker := NewConditionTracker()
-	msg := tracker.Observe(sensorWith(0, ""))
+	msg := tracker.Observe(sensorWith(0, "")).Message
 	if !strings.Contains(msg, "is out of order; no reading since the add-on started") {
 		t.Errorf("unexpected message %q", msg)
 	}
-	if msg := tracker.Observe(sensorWith(0, "")); msg != "" {
+	if msg := tracker.Observe(sensorWith(0, "")).Message; msg != "" {
 		t.Errorf("second poll should be silent, got %q", msg)
 	}
 }
 
 func TestConditionTracker_IgnoresThermostats(t *testing.T) {
 	tracker := NewConditionTracker()
-	if msg := tracker.Observe(Thermostat{}); msg != "" {
+	if msg := tracker.Observe(Thermostat{}).Message; msg != "" {
 		t.Errorf("thermostats are synthetic and not tracked, got %q", msg)
+	}
+}
+
+func TestDisplayNameFallsBackForUnnamedDevices(t *testing.T) {
+	if got := (Device{}).DisplayName(); got != "unnamed" {
+		t.Errorf("DisplayName() = %q, want %q", got, "unnamed")
+	}
+	if got := (Device{Name: "Kök"}).DisplayName(); got != "Kök" {
+		t.Errorf("DisplayName() = %q, want %q", got, "Kök")
+	}
+}
+
+func TestConditionTracker_ChangedOnlyOnFirstSightingAndTransitions(t *testing.T) {
+	tracker := NewConditionTracker()
+	steps := []struct {
+		cond            uint8
+		status          string
+		wantChanged     bool
+		wantOperational bool
+	}{
+		{1, "6.68 °C", true, true},  // first sighting: HA needs a first Online state
+		{1, "6.68 °C", false, true}, // nothing new
+		{1, "6.50 °C", false, true}, // a new value is not a condition change
+		{0, "", true, false},        // went out of order
+		{0, "", false, false},       // still out of order
+		{1, "6.40 °C", true, true},  // back in order
+	}
+	for i, s := range steps {
+		got := tracker.Observe(sensorWith(s.cond, s.status))
+		if got.Changed != s.wantChanged || got.Operational != s.wantOperational {
+			t.Errorf("step %d: got Changed=%v Operational=%v, want %v/%v",
+				i, got.Changed, got.Operational, s.wantChanged, s.wantOperational)
+		}
+	}
+	if got := tracker.Observe(Thermostat{}); got.Changed {
+		t.Error("thermostats are not tracked and should never report a change")
+	}
+}
+
+func TestConditionTracker_FirstSightingOutOfOrderIsAChange(t *testing.T) {
+	got := NewConditionTracker().Observe(sensorWith(0, ""))
+	if !got.Changed || got.Operational {
+		t.Errorf("got Changed=%v Operational=%v, want true/false", got.Changed, got.Operational)
 	}
 }
