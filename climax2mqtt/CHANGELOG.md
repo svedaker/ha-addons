@@ -6,7 +6,7 @@
   - Fix: 10 s timeout on panel requests so a hung panel no longer stops all updates
   - Fix: out-of-order devices publish null (unknown in HA) instead of 0, so energy totals no longer reset
   - Change: "Last Update" sensor renamed "Last Panel Response" and only updated when the Climax panel answers (goes unknown after 90 s without an answer); "Status" still shows whether the add-on is running
-  - Build: Go 1.26, paho.mqtt.golang v1.5.2, golang.org/x/net v0.65.0, golang.org/x/sync v0.25.0; build image set from build.yaml for all architectures
+  - Build: Go 1.26, paho.mqtt.golang v1.5.2, golang.org/x/net v0.65.0, golang.org/x/sync v0.25.0; Go image pinned in Dockerfile (build.yaml removed, deprecated by the Supervisor)
 
 - 0.1.15 Reduce runtime memory log spam by throttling periodic snapshots and lower default GOMEMLIMIT to 32 MiB
 - 0.1.14 Add MQTT heartbeat and status (LWT) with Home Assistant discovery for last update timestamp and online/offline state

@@ -12,7 +12,6 @@
 # Docs and add-on metadata (read by the Supervisor, not by the build)
 *.md
 config.json
-build.yaml
 Dockerfile
 .dockerignore
 
